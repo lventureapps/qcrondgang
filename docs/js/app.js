@@ -912,15 +912,16 @@ function afvinken(c, aan, o, operatoren) {
   const $controleur = h('div', { class: 'keuzes', id: 'opl-controleur' });
   const $door = h('div', { class: 'keuzes', id: 'opl-door' });
   const $andere = h('select', { class: 'invoer kies', id: 'opl-door-ander' });
-  const $opm = h('textarea', { class: 'invoer', id: 'opl-opmerking', rows: 2, maxlength: '500', placeholder: 'Opmerking (niet verplicht)' });
+  const $opm = h('input', { class: 'invoer', type: 'text', id: 'opl-opmerking', maxlength: '500', placeholder: 'Opmerking (niet verplicht)' });
   const tDoor = tekenvlak('teken-door', 'Handtekening opleider');
   const tAan = tekenvlak('teken-aan', `Handtekening operator (${aan})`);
   const $fout = h('p', { class: 'klein opl-fout', id: 'opl-fout' });
   const $ok = h('button', { class: 'knop hoofd', id: 'opl-registreren' }, 'Opleiding OK · registreren');
   function teken() {
     const knoppen = [...keuzes.lijn, ...keuzes.vast];
-    if (!M.AFTOETSERS.includes(oplControleur)) oplControleur = '';
-    $controleur.replaceChildren(...M.AFTOETSERS.map((n) => h('button', { class: `keuze${oplControleur === n ? ' gekozen' : ''}`, 'data-naam': n, 'aria-pressed': String(oplControleur === n),
+    const wie = M.aftoetsers(snapshot);
+    if (!wie.includes(oplControleur)) oplControleur = '';
+    $controleur.replaceChildren(...wie.map((n) => h('button', { class: `keuze${oplControleur === n ? ' gekozen' : ''}`, 'data-naam': n, 'aria-pressed': String(oplControleur === n),
       onclick: () => { oplControleur = n; db.zetInstelling('oplControleur', n).catch(() => {}); teken(); } }, n)));
     const knop = (n, vast) => h('button', { class: `keuze${vast ? ' vast' : ''}${door === n ? ' gekozen' : ''}`, 'data-naam': n, 'aria-pressed': String(door === n), onclick: () => { door = n; $andere.value = ''; teken(); } }, n);
     $door.replaceChildren(...keuzes.lijn.map((n) => knop(n, false)), ...keuzes.vast.map((n) => knop(n, true)));
@@ -928,7 +929,7 @@ function afvinken(c, aan, o, operatoren) {
       ...keuzes.rest.map((n) => h('option', { value: n, selected: door === n }, n)));
     $andere.classList.toggle('gekozen', !!door && !knoppen.includes(door));
     tDoor.el.querySelector('.teken-titel').textContent = `Handtekening opleider${door ? ` (${door})` : ''}`;
-    const mist = [!oplControleur ? 'wie aftoetst' : '', !door ? 'de opleider' : '', tDoor.leeg() ? 'de handtekening van de opleider' : '', tAan.leeg() ? 'de handtekening van de operator' : ''].filter(Boolean);
+    const mist = [wie.length && !oplControleur ? 'wie aftoetst' : '', !door ? 'de opleider' : '', tDoor.leeg() ? 'de handtekening van de opleider' : '', tAan.leeg() ? 'de handtekening van de operator' : ''].filter(Boolean);
     $ok.disabled = mist.length > 0;
     $fout.textContent = mist.length ? `Nog nodig: ${mist.join(', ')}.` : '';
   }
@@ -957,18 +958,19 @@ function afvinken(c, aan, o, operatoren) {
       $fout.textContent = `Bewaren op de tablet mislukte: ${e && e.message ? e.message : e}. De opleiding is NIET geregistreerd.`;
     }
   });
+  // Compact: alles moet op een 12"-tablet (ook liggend) zonder scrollen passen.
+  const rij = (titel, ...inhoud) => h('div', { class: 'opl-veld' }, h('span', { class: 'opl-label' }, titel), h('div', { class: 'opl-inhoud' }, ...inhoud));
   const $laag = h('div', { class: 'kiezer opl-kiezer', id: 'opl-kiezer' },
-    h('h2', {}, `${o.opleiding} · ${aan}`),
-    h('p', { class: 'klein zacht' }, [o.lijn === 'NVT' ? 'Algemene opleiding' : o.lijn, o.niveau, o.tijdlijn].filter(Boolean).join(' · ')),
-    omschrijving ? h('p', { class: 'opl-omschrijving' }, omschrijving) : null,
-    h('h3', {}, 'Afgetoetst door'), $controleur,
-    h('h3', {}, 'Opleiding gegeven door'), $door, $andere,
-    $opm,
+    h('div', { class: 'opl-titel' }, h('h2', {}, `${o.opleiding} · ${aan}`),
+      h('span', { class: 'klein zacht' }, [o.lijn === 'NVT' ? 'Algemene opleiding' : o.lijn, o.niveau, o.tijdlijn].filter(Boolean).join(' · '))),
+    omschrijving ? h('p', { class: 'opl-omschrijving klein', title: omschrijving, onclick: (e) => e.currentTarget.classList.toggle('open') }, omschrijving) : null,
+    rij('Afgetoetst door', $controleur),
+    rij('Opleiding gegeven door', $door, $andere),
+    rij('Opmerking', $opm),
     h('div', { class: 'teken-raster' }, tDoor.el, tAan.el),
-    $fout,
-    h('div', { class: 'knoppen' }, $ok,
-      h('button', { class: 'knop', id: 'opl-annuleren', onclick: () => $laag.remove() }, 'Niet OK of annuleren')),
-    h('p', { class: 'klein zacht' }, 'Niet OK: tik op "Niet OK of annuleren". Er wordt dan niets geregistreerd.'));
+    h('div', { class: 'opl-voet' }, $fout,
+      h('div', { class: 'knoppen' }, $ok,
+        h('button', { class: 'knop', id: 'opl-annuleren', title: 'Niet OK: er wordt niets geregistreerd.', onclick: () => $laag.remove() }, 'Niet OK of annuleren'))));
   teken();
   document.body.append($laag);
 }
