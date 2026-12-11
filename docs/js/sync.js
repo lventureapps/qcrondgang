@@ -90,6 +90,18 @@ export async function operatorUitWachtrij(item) {
   meld('wachtrij');
 }
 
+/** Zet een opleiding (OK, met twee handtekeningen) in de wachtrij. */
+export async function opleidingInWachtrij(id) {
+  await db.zet('wachtrij', nieuwItem({ id: `opleiding:${id}`, soort: 'opleiding', oplId: id }));
+  meld('wachtrij');
+  vraagAchtergrondSync();
+}
+
+export async function opleidingUitWachtrij(id) {
+  await db.wis('wachtrij', `opleiding:${id}`);
+  meld('wachtrij');
+}
+
 /** Vraagt Chrome om de wachtrij ook te verzenden als de app gesloten is. */
 export async function vraagAchtergrondSync() {
   try {
@@ -107,11 +119,12 @@ export async function toestand() {
   const fotos = items.filter((i) => i.soort === 'foto').length;
   const dagen = items.filter((i) => i.soort === 'dag').length;
   const operatoren = items.filter((i) => i.soort === 'operatoren').length;
+  const opleidingen = items.filter((i) => i.soort === 'opleiding').length;
   // Geen verbinding is geen fout: dat is de gewone toestand in de productiezone.
   const metFout = items.filter((i) => i.laatsteFout && !i.geenVerbinding).sort((a, b) => b.nietVoor - a.nietVoor)[0];
   const volgende = items.length ? Math.min(...items.map((i) => i.nietVoor)) : null;
   return {
-    aantal: items.length, controles, fotos, dagen, operatoren, volgende,
+    aantal: items.length, controles, fotos, dagen, operatoren, opleidingen, volgende,
     fout: metFout ? metFout.laatsteFout : null,
     geenVerbinding: items.some((i) => i.geenVerbinding)
   };
@@ -138,6 +151,9 @@ export async function herstelWachtrij() {
         if (foto && foto.status !== 'verzonden') await fotoInWachtrij(foto.id, c.appId);
       }
     }
+  }
+  for (const o of await db.alle('opleidingen')) {
+    if (o.status === 'klaar' && !items.has(`opleiding:${o.id}`)) await opleidingInWachtrij(o.id);
   }
   for (const dc of await db.alle('dagcontroles')) {
     if (dc.status === 'klaar' && !items.has(`dag:${dc.id}`)) await dagInWachtrij(dc.id);
@@ -238,6 +254,37 @@ async function verstuurOperator(item) {
   return 'verzonden';
 }
 
+/**
+ * Een opleiding naar "Blz 5 Registratie opleidingen". Weigert het script ze
+ * blijvend (een keuzelijst van de sheet, een ontbrekende kolom), dan gaat ze uit
+ * de wachtrij met de reden erbij: het scherm Opleidingen toont die, met
+ * "Opnieuw proberen" en "Verwijderen".
+ */
+async function verstuurOpleiding(item) {
+  const o = await db.haal('opleidingen', item.oplId);
+  if (!o || o.status !== 'klaar') return 'weg';
+  let antwoord;
+  try {
+    antwoord = await roep('opleiding', {
+      id: o.id, datum: o.datum, opleiding: o.opleiding, lijn: o.oplLijn, door: o.door, aan: o.aan,
+      opmerking: o.opmerking || '', controleur: o.controleur || '', code: o.code || '',
+      tekenDoor: await blobNaarBase64(o.tekenDoor), tekenAan: await blobNaarBase64(o.tekenAan)
+    }, { timeout: 120000 });
+  } catch (e) {
+    if (e && ['VERZOEK', 'INDELING', 'OPLEIDINGEN', 'ACTIE'].includes(e.code) && !e.netwerk) {
+      const reden = e.code === 'ACTIE' ? 'Het script kent de opleidingen nog niet (script 2.12.0 nodig).' : e.message;
+      await db.werkBij('opleidingen', o.id, (x) => { if (x.status !== 'klaar') return false; x.status = 'fout'; x.fout = reden; });
+      meld('opleidingen');
+      return 'weg';
+    }
+    throw e;
+  }
+  if (antwoord.id !== o.id) throw Object.assign(new Error('De bevestiging hoort niet bij deze opleiding.'), { netwerk: true });
+  await db.werkBij('opleidingen', o.id, (x) => { x.status = 'verzonden'; x.verzondenOm = Date.now(); x.rij = antwoord.rij; x.fout = null; });
+  meld('opleidingen');
+  return 'verzonden';
+}
+
 async function verstuurDag(item) {
   const dc = await db.haal('dagcontroles', item.dagId);
   if (!dc || dc.status !== 'klaar') return 'weg';
@@ -289,9 +336,10 @@ async function verwerkNu(handmatig) {
   for (const item of items) {
     if (!handmatig && item.nietVoor > Date.now()) continue;
 
-    if (item.soort === 'foto' || item.soort === 'dag' || item.soort === 'operatoren') {
+    if (item.soort === 'foto' || item.soort === 'dag' || item.soort === 'operatoren' || item.soort === 'opleiding') {
       try {
-        const uit = item.soort === 'foto' ? await verstuurFoto(item) : item.soort === 'dag' ? await verstuurDag(item) : await verstuurOperator(item);
+        const uit = item.soort === 'foto' ? await verstuurFoto(item) : item.soort === 'dag' ? await verstuurDag(item)
+          : item.soort === 'opleiding' ? await verstuurOpleiding(item) : await verstuurOperator(item);
         if (uit === 'weg' || uit === 'verzonden') await db.wis('wachtrij', item.id);
         // De foto's van deze dagcontrole hoeven nu niet langer te wachten.
         if (item.soort === 'dag' && uit === 'verzonden') await laatFotosLos(items, item.dagId);

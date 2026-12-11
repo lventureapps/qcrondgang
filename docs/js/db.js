@@ -1,6 +1,6 @@
 // Lokale opslag (IndexedDB). Eigen naam, want Palletscan deelt dezelfde oorsprong.
 const DB_NAAM = 'qc-rondgang';
-const DB_VERSIE = 2;
+const DB_VERSIE = 3;
 
 // Pas bevestigen als het echt op de opslag staat, ook bij een plotse stroomuitval.
 const STRIKT = { durability: 'strict' };
@@ -29,6 +29,8 @@ function open() {
         if (!db.objectStoreNames.contains('fotos')) {
           db.createObjectStore('fotos', { keyPath: 'id' }).createIndex('appId', 'appId');
         }
+        // Versie 3: opleidingen aan de lijn (met de twee handtekeningen).
+        if (!db.objectStoreNames.contains('opleidingen')) db.createObjectStore('opleidingen', { keyPath: 'id' });
       };
       // Een ander tabblad houdt de vorige versie van de opslag open: het openen
       // wacht en gaat vanzelf verder zodra dat tabblad gesloten is.

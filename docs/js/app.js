@@ -161,6 +161,7 @@ async function werkBalkBij() {
       if (t.dagen) delen.push(`${t.dagen} ${t.dagen === 1 ? 'dagcontrole' : 'dagcontroles'}`);
       if (t.fotos) delen.push(`${t.fotos} ${t.fotos === 1 ? 'foto' : "foto's"}`);
       if (t.operatoren) delen.push(`${t.operatoren} ${t.operatoren === 1 ? 'wijziging' : 'wijzigingen'} aan de operatoren`);
+      if (t.opleidingen) delen.push(`${t.opleidingen} ${t.opleidingen === 1 ? 'opleiding' : 'opleidingen'}`);
       const samen = delen.length > 1 ? `${delen.slice(0, -1).join(', ')} en ${delen[delen.length - 1]}` : delen[0];
       tekst = `${samen} ${t.aantal === 1 && delen.length === 1 ? 'wacht' : 'wachten'}`;
       if (t.fout) { stip = 'stip fout'; tekst += ` · Fout: ${t.fout}`; }
@@ -188,6 +189,8 @@ async function werkBalkBij() {
 
 function terug() {
   const r = route();
+  // Opleidingen gaan terug naar waar ze geopend zijn: Beneden, of de controle.
+  if (r[0] === 'c' && r[2] === 'opleidingen') return ga(r[3] === 'beneden' ? `#/c/${r[1]}/beneden/0` : `#/c/${r[1]}`);
   // Een deel dat vanuit de rondgang geopend is, gaat daar ook naar terug.
   if (r[0] === 'c' && r.length >= 3) { if (r[3] === 'lijst') rbToon = r[1]; return ga(r[3] === 'lijst' ? '#/controles' : `#/c/${r[1]}`); }
   if (r[0] === 'c') { rbToon = r[1]; return ga('#/controles'); }
@@ -734,6 +737,7 @@ function magVerwijderd(c) {
 async function schermControle(appId, deel, groep) {
   const c = await db.haal('controles', appId);
   if (!c) return [h('div', { class: 'melding fout' }, 'Deze controle bestaat niet (meer) op deze tablet.')];
+  if (deel === 'opleidingen') return schermOpleidingen(c, groep === 'beneden');
   if (deel === 'boven' || deel === 'beneden') {
     return isOpenDeel(c.delen[deel]) ? schermDeel(c, deel, groep === 'lijst') : schermSamenvatting(c, deel);
   }
@@ -774,8 +778,197 @@ async function schermControle(appId, deel, groep) {
     wijzigingBanner(c),
     c.bron !== 'vrij' ? h('div', { class: 'kaart' }, opzoekLijst(c.opzoek, M.OPZOEKVELDEN)) : null,
     M.DELEN.map(deelKaart),
+    h('div', { class: 'kaart' },
+      h('div', { class: 'balk-rij' }, h('h3', { style: 'flex:1' }, 'Opleidingen')),
+      h('p', { class: 'klein zacht' }, 'Opleidingen van de operatoren aan deze lijn afvinken en laten aftekenen.'),
+      h('div', { class: 'knoppen' }, h('button', { class: 'knop', id: 'open-opleidingen', onclick: () => ga(`#/c/${c.appId}/opleidingen`) }, 'Opleidingen'))),
     $weg
   ];
+}
+
+/* ------------------------------------------------------------------ */
+/* Opleidingen aan de lijn                                             */
+/* ------------------------------------------------------------------ */
+
+const OPL_STATUS = { klaar: 'wacht op verzenden', verzonden: 'in de sheet', fout: 'geweigerd' };
+
+/**
+ * Per operator aan de lijn: de opleidingen die volgens de matrix nog open
+ * staan voor deze lijn, de aangeduide toestellen en de algemene. Een opleiding
+ * die OK is, wordt afgevinkt en door opleider en operator afgetekend; wat niet
+ * OK is, wordt niet geregistreerd.
+ */
+async function schermOpleidingen(c, vanBeneden) {
+  const lijn = M.lijnVan(c);
+  const operatoren = M.operatorLijst(c.delen.beneden.antwoorden);
+  const alle = await db.alle('opleidingen');
+  const vanHier = alle.filter((o) => o.appId === c.appId).sort((a, b) => a.aangemaaktOm - b.aangemaaktOm);
+  const kop = h('div', { class: 'kop-rij' }, h('h2', {}, `Opleidingen · ${lijn ? lijn + ' · ' : ''}${c.code}`),
+    h('button', { class: 'knop', id: 'opl-terug', onclick: terug }, vanBeneden ? 'Terug naar Beneden' : 'Terug naar de controle'));
+  if (!M.heeftOpleidingen(snapshot)) {
+    return [kop, h('div', { class: 'melding wacht', id: 'opl-geen' },
+      'Er zijn geen opleidingen opgehaald. Daarvoor is script 2.12.0 nodig, met de instelling OPLEIDINGEN_ID. Tik daarna op Verversen.',
+      snapshot && (snapshot.waarschuwingen || []).filter((w) => /^Opleidingen/.test(w)).map((w) => h('p', { class: 'klein' }, w)))];
+  }
+  if (!lijn || !operatoren.length) {
+    return [kop, h('div', { class: 'melding wacht', id: 'opl-eerst' }, 'Kies eerst de lijn en de operatoren bij Beneden.')];
+  }
+  const toestelKeuze = Array.isArray(c.toestellen) ? c.toestellen : [];
+  const $toestellen = h('div', { class: 'kaart opl-toestellen' },
+    h('h3', {}, 'Toestellen aan de lijn'),
+    h('p', { class: 'klein zacht' }, 'Duid aan welke mobiele toestellen nu aan deze lijn staan. Hun opleidingen komen er dan bij.'),
+    h('div', { class: 'keuzes', id: 'opl-toestellen' }, M.toestellen(snapshot).map((t) => {
+      const aan = toestelKeuze.includes(t);
+      return h('button', { class: `keuze${aan ? ' gekozen' : ''}`, 'data-toestel': t, 'aria-pressed': String(aan), onclick: async () => {
+        await db.werkBij('controles', c.appId, (x) => {
+          const lijst = Array.isArray(x.toestellen) ? x.toestellen : [];
+          x.toestellen = lijst.includes(t) ? lijst.filter((y) => y !== t) : [...lijst, t];
+        });
+        toon({ behoudScroll: true });
+      } }, t);
+    })));
+  const $naam = h('div', { class: 'kaart' },
+    h('label', { class: 'opl-naam' }, h('span', {}, 'Afgetoetst door'),
+      h('input', { class: 'invoer', type: 'text', id: 'opl-controleur', 'data-invoer': 'opl-controleur', maxlength: '60', value: rapportNaam, placeholder: 'Je naam (één keer per toestel)',
+        oninput: (e) => { rapportNaam = e.target.value; db.zetInstelling('naam', rapportNaam).catch(() => {}); } })));
+
+  const kaartOperator = (init) => {
+    const eigen = vanHier.filter((o) => o.aan.toLowerCase() === init.toLowerCase());
+    const kop2 = h('h3', {}, init);
+    if (!M.inMatrix(snapshot, init)) {
+      return h('div', { class: 'kaart opl-operator', 'data-operator': init }, kop2,
+        h('p', { class: 'klein zacht opl-niet' }, 'Staat niet (actief) in de opleidingsmatrix. Interim, flexi en nieuwe collega\'s zonder initialen in Personeelsgegevens kunnen hier niet geregistreerd worden.'));
+    }
+    const open = M.opleidingenVoor(snapshot, init, lijn, toestelKeuze, alle);
+    return h('div', { class: 'kaart opl-operator', 'data-operator': init }, kop2,
+      open.length ? h('ul', { class: 'opl-lijst' }, open.map((o) => h('li', { class: 'opl-rij', 'data-opleiding': o.opleiding, 'data-lijn': o.lijn },
+        h('div', { class: 'opl-tekst' },
+          h('strong', {}, o.opleiding),
+          h('span', { class: 'chip' }, o.lijn === 'NVT' ? 'algemeen' : o.lijn),
+          h('span', { class: 'klein zacht' }, [o.niveau, o.tijdlijn].filter(Boolean).join(' · ')),
+          o.overdue != null && o.overdue > 0 ? h('span', { class: 'klein opl-laat' }, `${o.overdue} dagen te laat`) : null),
+        h('button', { class: 'knop', 'data-actie': 'afvinken', onclick: () => afvinken(c, init, o, operatoren) }, 'Afvinken'))))
+        : h('p', { class: 'klein zacht opl-leeg' }, 'Geen open opleidingen voor deze lijn.'),
+      eigen.length ? [h('h4', {}, 'Geregistreerd bij deze controle'), h('ul', { class: 'opl-lijst' }, eigen.map((o) => h('li', { class: `opl-rij gedaan s-${o.status}`, 'data-registratie': o.id, 'data-status': o.status },
+        h('div', { class: 'opl-tekst' },
+          h('strong', {}, o.opleiding),
+          h('span', { class: 'chip' }, o.oplLijn === 'NVT' ? 'algemeen' : o.oplLijn),
+          h('span', { class: 'klein zacht' }, `door ${o.door} · ${uur(o.aangemaaktOm)} · ${OPL_STATUS[o.status] || o.status}`),
+          o.status === 'fout' ? h('span', { class: 'klein opl-fout' }, o.fout || '') : null),
+        o.status === 'fout' ? h('div', { class: 'keuzes' },
+          h('button', { class: 'knop', 'data-actie': 'opnieuw', onclick: async () => {
+            await db.werkBij('opleidingen', o.id, (x) => { if (x.status !== 'fout') return false; x.status = 'klaar'; x.fout = null; });
+            await sync.opleidingInWachtrij(o.id);
+            sync.verwerk({ handmatig: true });
+            toon({ behoudScroll: true });
+          } }, 'Opnieuw proberen'),
+          h('button', { class: 'knop gevaar', 'data-actie': 'wis', onclick: async () => {
+            await db.wisAls('opleidingen', o.id, (x) => x.status === 'fout');
+            toon({ behoudScroll: true });
+          } }, 'Verwijderen')) : null)))] : null);
+  };
+
+  return [
+    kop,
+    h('p', { class: 'klein zacht' }, 'Alleen een opleiding die OK is (uitgelegd en onder de knie), wordt afgevinkt. Opleider en operator tekenen allebei af; bij het synchroniseren komt ze in "Registratie opleidingen".'),
+    $naam,
+    $toestellen,
+    h('div', { class: 'opl-raster', id: 'opleidingen' }, operatoren.map(kaartOperator))
+  ];
+}
+
+/** Een tekenvlak voor een handtekening. Geeft { el, leeg(), wis(), blob() }. */
+function tekenvlak(id, titel) {
+  const $c = h('canvas', { class: 'teken', id, width: '600', height: '200' });
+  const ctx = $c.getContext('2d');
+  let getekend = false;
+  let vorige = null;
+  const zetStijl = () => { ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#17212b'; };
+  const wis = () => { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, $c.width, $c.height); getekend = false; zetStijl(); $el.classList.remove('getekend'); };
+  const punt = (e) => { const r = $c.getBoundingClientRect(); return { x: (e.clientX - r.left) * ($c.width / r.width), y: (e.clientY - r.top) * ($c.height / r.height) }; };
+  $c.addEventListener('pointerdown', (e) => { e.preventDefault(); $c.setPointerCapture(e.pointerId); vorige = punt(e); ctx.beginPath(); ctx.arc(vorige.x, vorige.y, 1.5, 0, Math.PI * 2); ctx.fillStyle = '#17212b'; ctx.fill(); });
+  $c.addEventListener('pointermove', (e) => {
+    if (!vorige) return;
+    const p = punt(e);
+    ctx.beginPath(); ctx.moveTo(vorige.x, vorige.y); ctx.lineTo(p.x, p.y); ctx.stroke();
+    if (Math.abs(p.x - vorige.x) + Math.abs(p.y - vorige.y) > 0) { getekend = true; $el.classList.add('getekend'); bijWijziging(); }
+    vorige = p;
+  });
+  const stop = () => { vorige = null; };
+  $c.addEventListener('pointerup', stop);
+  $c.addEventListener('pointercancel', stop);
+  let bijWijziging = () => {};
+  const $el = h('div', { class: 'teken-blok', 'data-teken': id },
+    h('div', { class: 'balk-rij' }, h('span', { class: 'teken-titel' }, titel), h('button', { class: 'knop klein-knop', 'data-actie': 'wis-teken', onclick: () => { wis(); bijWijziging(); } }, 'Wissen')),
+    $c);
+  wis();
+  return {
+    el: $el, wis, leeg: () => !getekend,
+    opWijziging: (fn) => { bijWijziging = fn; },
+    blob: () => new Promise((res, rej) => $c.toBlob((b) => (b ? res(b) : rej(new Error('Handtekening kon niet bewaard worden.'))), 'image/png'))
+  };
+}
+
+/** Afvinken van één opleiding: opleider kiezen, opmerking, twee handtekeningen, registreren. */
+function afvinken(c, aan, o, operatoren) {
+  const keuzes = M.opleiderKeuzes(snapshot, aan, operatoren);
+  let door = keuzes.lijn.length === 1 ? keuzes.lijn[0] : '';
+  const omschrijving = (snapshot.opleidingen.omschrijving || {})[o.opleiding] || '';
+  const $door = h('div', { class: 'keuzes', id: 'opl-door' });
+  const $andere = h('select', { class: 'invoer kies', id: 'opl-door-ander' });
+  const $opm = h('textarea', { class: 'invoer', id: 'opl-opmerking', rows: 2, maxlength: '500', placeholder: 'Opmerking (niet verplicht)' });
+  const tDoor = tekenvlak('teken-door', 'Handtekening opleider');
+  const tAan = tekenvlak('teken-aan', `Handtekening operator (${aan})`);
+  const $fout = h('p', { class: 'klein opl-fout', id: 'opl-fout' });
+  const $ok = h('button', { class: 'knop hoofd', id: 'opl-registreren' }, 'Opleiding OK · registreren');
+  function teken() {
+    $door.replaceChildren(...keuzes.lijn.map((n) => h('button', { class: `keuze${door === n ? ' gekozen' : ''}`, 'data-naam': n, 'aria-pressed': String(door === n), onclick: () => { door = n; $andere.value = ''; teken(); } }, n)));
+    $andere.replaceChildren(h('option', { value: '', selected: !door || keuzes.lijn.includes(door) }, keuzes.lijn.length ? 'Iemand anders…' : 'Kies de opleider…'),
+      ...keuzes.rest.map((n) => h('option', { value: n, selected: door === n }, n)));
+    $andere.classList.toggle('gekozen', !!door && !keuzes.lijn.includes(door));
+    tDoor.el.querySelector('.teken-titel').textContent = `Handtekening opleider${door ? ` (${door})` : ''}`;
+    const mist = [!door ? 'de opleider' : '', tDoor.leeg() ? 'de handtekening van de opleider' : '', tAan.leeg() ? 'de handtekening van de operator' : ''].filter(Boolean);
+    $ok.disabled = mist.length > 0;
+    $fout.textContent = mist.length ? `Nog nodig: ${mist.join(', ')}.` : '';
+  }
+  $andere.addEventListener('change', () => { door = $andere.value; teken(); });
+  tDoor.opWijziging(teken);
+  tAan.opWijziging(teken);
+  $ok.addEventListener('click', async () => {
+    teken();
+    if ($ok.disabled) return;
+    $ok.disabled = true;
+    try {
+      const rec = {
+        id: M.nieuwId(), appId: c.appId, code: c.code, datum: M.vandaag(), lijn: M.lijnVan(c),
+        oplLijn: o.lijn, opleiding: o.opleiding, aan, door, opmerking: $opm.value.trim(),
+        controleur: (rapportNaam || '').trim(), tekenDoor: await tDoor.blob(), tekenAan: await tAan.blob(),
+        status: 'klaar', fout: null, aangemaaktOm: Date.now(), verzondenOm: null, rij: null
+      };
+      await db.zet('opleidingen', rec);
+      await sync.opleidingInWachtrij(rec.id);
+      $laag.remove();
+      zetMelding('ok', `${o.opleiding} voor ${aan} is geregistreerd${navigator.onLine ? '' : '; ze gaat mee zodra er verbinding is'}.`, 1);
+      sync.verwerk();
+      toon({ behoudScroll: true });
+    } catch (e) {
+      $ok.disabled = false;
+      $fout.textContent = `Bewaren op de tablet mislukte: ${e && e.message ? e.message : e}. De opleiding is NIET geregistreerd.`;
+    }
+  });
+  const $laag = h('div', { class: 'kiezer opl-kiezer', id: 'opl-kiezer' },
+    h('h2', {}, `${o.opleiding} · ${aan}`),
+    h('p', { class: 'klein zacht' }, [o.lijn === 'NVT' ? 'Algemene opleiding' : o.lijn, o.niveau, o.tijdlijn].filter(Boolean).join(' · ')),
+    omschrijving ? h('p', { class: 'opl-omschrijving' }, omschrijving) : null,
+    h('h3', {}, 'Opleiding gegeven door'), $door, $andere,
+    $opm,
+    h('div', { class: 'teken-raster' }, tDoor.el, tAan.el),
+    $fout,
+    h('div', { class: 'knoppen' }, $ok,
+      h('button', { class: 'knop', id: 'opl-annuleren', onclick: () => $laag.remove() }, 'Niet OK of annuleren')),
+    h('p', { class: 'klein zacht' }, 'Niet OK: tik op "Niet OK of annuleren". Er wordt dan niets geregistreerd.'));
+  teken();
+  document.body.append($laag);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1108,7 +1301,8 @@ async function schermDeel(c, deel, vanLijst = false) {
     wijzigingBanner(c),
     h('div', { class: 'deel-raster', id: 'deel', 'data-deel': deel },
       h('div', { class: 'groep info', id: 'kop-controle' },
-        h('div', { class: 'kop-rij' }, h('h2', {}, `${M.DEELNAAM[deel]} · ${c.code}`), lijnKeuze(c, lijnOpen)),
+        h('div', { class: 'kop-rij' }, h('h2', {}, `${M.DEELNAAM[deel]} · ${c.code}`), lijnKeuze(c, lijnOpen),
+          deel === 'beneden' ? h('button', { class: 'knop klein-knop', id: 'naar-opleidingen', onclick: () => ga(`#/c/${c.appId}/opleidingen/beneden`) }, 'Opleidingen') : null),
         c.bron !== 'vrij' ? opzoekLijst(c.opzoek, M.GEZIEN[deel])
           : h('p', { class: 'klein zacht' }, 'Deze code staat niet in de opgehaalde gegevens. De sheet vult product en lot zelf aan.'),
         c.datum !== M.vandaag() ? h('p', { class: 'klein zacht' }, `Controle van ${datumLang(c.datum)}`) : null),
@@ -2282,7 +2476,9 @@ async function ververs({ stil = false } = {}) {
     // Pas na een volledig antwoord wordt de vorige snapshot vervangen.
     const vers = { orders: s.orders, pallets: s.pallets, velden: s.velden, lijnen: Array.isArray(s.lijnen) ? s.lijnen : null, dag: s.dag || {}, waarschuwingen: s.waarschuwingen || [], bron: s.bron || {}, opgehaaldOm: Date.now(),
       // Voor "Vorige controle": de laatste rijen per lijn, en wanneer ernaar gevraagd is.
-      vorige: s.vorige && typeof s.vorige === 'object' ? s.vorige : null, scriptVersie: s.scriptVersie || '', gevraagdOm };
+      vorige: s.vorige && typeof s.vorige === 'object' ? s.vorige : null, scriptVersie: s.scriptVersie || '', gevraagdOm,
+      // Opleidingen aan de lijn (script 2.12.0): alleen initialen en open opleidingen.
+      opleidingen: s.opleidingen && Array.isArray(s.opleidingen.open) ? s.opleidingen : null };
     // Is er sinds het vragen van deze gegevens een wijziging aan de operatoren
     // verzonden, dan is die lijst nieuwer dan wat de sheet hier teruggaf.
     const oud = await db.haal('referentie', 'snapshot');
@@ -2346,6 +2542,10 @@ async function opruimen() {
   }
   for (const dc of await db.alle('dagcontroles')) {
     if ((dc.status === 'verzonden' || dc.status === 'open') && !nogTeVerzenden.has(dc.id) && dc.aangemaaktOm < grens) await db.wis('dagcontroles', dc.id);
+  }
+  // Opleidingen: weg als ze verzonden en oud zijn (de handtekeningen staan dan in Drive).
+  for (const o of await db.alle('opleidingen')) {
+    if (o.status === 'verzonden' && (o.verzondenOm || o.aangemaaktOm) < grens) await db.wis('opleidingen', o.id);
   }
   // Foto's: weg als ze verzonden en oud zijn, of als hun controle of dagcontrole niet meer bestaat.
   const bestaand = new Set([...(await db.alle('controles')).map((c) => c.appId), ...(await db.alle('dagcontroles')).map((dc) => dc.id)]);
@@ -2474,7 +2674,8 @@ async function start() {
       const r = route();
       // Lijsten en overzichten tonen de status van de delen: opnieuw tekenen.
       // Invulschermen niet, anders verliest een tekstveld de cursor.
-      const overzicht = ingesteld && (r.length === 0 || r[0] === 'controles' || r[0] === 'einde' || r[0] === 'operatoren' || (r[0] === 'c' && r.length === 2));
+      const overzicht = ingesteld && (r.length === 0 || r[0] === 'controles' || r[0] === 'einde' || r[0] === 'operatoren' || (r[0] === 'c' && r.length === 2)
+        || (r[0] === 'c' && r[2] === 'opleidingen' && !(document.activeElement && $scherm.contains(document.activeElement) && document.activeElement.tagName === 'INPUT')));
       // In de rondgang wordt ook ingevuld: staat de cursor in een veld of is een
       // keuzelijst open, dan blijft het scherm staan tot de volgende tik.
       const actief = document.activeElement;

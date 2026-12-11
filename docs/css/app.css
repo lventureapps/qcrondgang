@@ -408,3 +408,26 @@ textarea.invoer { min-height: 96px; resize: vertical; }
 .operatoren td.rechts { text-align: right; white-space: nowrap; width: 1%; }
 .operatoren td.rechts .keuze { flex: 0 0 auto; min-height: 48px; padding: 6px 16px; margin-left: 8px; }
 .operatoren small { font-weight: 400; }
+
+/* ---------- opleidingen aan de lijn ---------- */
+.kop-rij .klein-knop, .klein-knop { min-height: 44px; padding: 6px 14px; font-size: .9rem; }
+.opl-naam { display: flex; gap: 12px; align-items: center; }
+.opl-naam span { font-weight: 700; white-space: nowrap; }
+.opl-naam .invoer { flex: 1; }
+.opl-raster { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; }
+.opl-raster .kaart { margin: 0; }
+.opl-lijst { list-style: none; margin: 0; padding: 0; }
+.opl-rij { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 8px 0; border-top: 1px solid var(--lijn); }
+.opl-rij:first-child { border-top: 0; }
+.opl-tekst { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+.opl-tekst strong { flex-basis: 100%; }
+.opl-laat { color: var(--nok); font-weight: 700; }
+.opl-fout { color: var(--nok); font-weight: 700; flex-basis: 100%; }
+.opl-rij.s-verzonden strong { color: var(--ok); }
+.opl-rij.s-klaar strong { color: var(--wacht); }
+.opl-omschrijving { margin: 0; }
+.teken-raster { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+.teken-blok { background: var(--kaart); border: 2px dashed var(--lijn); border-radius: var(--straal); padding: 8px; }
+.teken-blok.getekend { border-style: solid; border-color: var(--ok); }
+.teken-titel { flex: 1; font-weight: 700; }
+canvas.teken { display: block; width: 100%; aspect-ratio: 3 / 1; background: #fff; touch-action: none; border-radius: 8px; }

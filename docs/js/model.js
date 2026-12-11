@@ -549,3 +549,57 @@ export function zoekCode(snapshot, code) {
   if (pallet) return { item: pallet, bron: 'pallet' };
   return null;
 }
+
+/* ------------------------------------------------------------------ */
+/* Opleidingen aan de lijn                                             */
+/* ------------------------------------------------------------------ */
+
+// Toestellen die van lijn wisselen (zoals de metaaldetector): de controleur duidt
+// aan welke aan de lijn staan. Een toestel dat de matrix later kent, komt erbij.
+export const TOESTELLEN = ['LYNX/PRESA', 'KEYENCE'];
+
+/** Zijn er opleidingen opgehaald (script 2.12.0 met OPLEIDINGEN_ID)? */
+export const heeftOpleidingen = (snapshot) => !!(snapshot && snapshot.opleidingen && Array.isArray(snapshot.opleidingen.open));
+
+/** De toestellen om aan te duiden: de vaste lijst, plus elk ander toestel dat in de open opleidingen voorkomt. */
+export function toestellen(snapshot) {
+  const uit = TOESTELLEN.slice();
+  const lijnen = lijnKeuzes(snapshot);
+  if (heeftOpleidingen(snapshot)) {
+    for (const o of snapshot.opleidingen.open) {
+      if (o.lijn && o.lijn !== 'NVT' && !lijnen.includes(o.lijn) && !uit.includes(o.lijn)) uit.push(o.lijn);
+    }
+  }
+  return uit;
+}
+
+export const oplSleutel = (init, opleiding, lijn) => `${String(init).toLowerCase()}|${opleiding}|${lijn}`;
+
+/** Staat deze operator (initialen) in de opleidingsmatrix als actief? */
+export function inMatrix(snapshot, init) {
+  return heeftOpleidingen(snapshot) && (snapshot.opleidingen.bekend || []).some((x) => x.toLowerCase() === String(init).toLowerCase());
+}
+
+/**
+ * De open opleidingen van één operator voor deze lijn: die van de lijn zelf,
+ * van de aangeduide toestellen, en de algemene (NVT). Wat op deze tablet al
+ * geregistreerd is (niet mislukt), valt weg. Eerst lijn en toestel, dan
+ * algemeen; daarbinnen het langst te laat eerst.
+ */
+export function opleidingenVoor(snapshot, init, lijn, gekozenToestellen, registraties) {
+  if (!heeftOpleidingen(snapshot) || !init) return [];
+  const passend = new Set([lijn, 'NVT', ...(gekozenToestellen || [])].filter(Boolean));
+  const gedaan = new Set((registraties || []).filter((r) => r.status !== 'fout').map((r) => oplSleutel(r.aan, r.opleiding, r.oplLijn)));
+  const zelfde = (a) => a.toLowerCase() === String(init).toLowerCase();
+  return snapshot.opleidingen.open
+    .filter((o) => zelfde(o.init) && passend.has(o.lijn) && !gedaan.has(oplSleutel(init, o.opleiding, o.lijn)))
+    .sort((a, b) => ((a.lijn === 'NVT') - (b.lijn === 'NVT')) || ((b.overdue == null ? -1 : b.overdue) - (a.overdue == null ? -1 : a.overdue)) || a.opleiding.localeCompare(b.opleiding));
+}
+
+/** De keuzes voor "Opleiding door": eerst de andere operatoren aan de lijn, dan de rest van de keuzelijst van de sheet. */
+export function opleiderKeuzes(snapshot, aan, operatoren) {
+  const lijst = heeftOpleidingen(snapshot) && Array.isArray(snapshot.opleidingen.opleiders) ? snapshot.opleidingen.opleiders : [];
+  const zelfde = (a, b) => a.toLowerCase() === b.toLowerCase();
+  const lijn = (operatoren || []).filter((n) => !zelfde(n, aan) && lijst.some((x) => zelfde(x, n)));
+  return { lijn, rest: lijst.filter((n) => !zelfde(n, aan) && !lijn.some((x) => zelfde(x, n))) };
+}
