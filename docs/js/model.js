@@ -597,9 +597,25 @@ export function opleidingenVoor(snapshot, init, lijn, gekozenToestellen, registr
 }
 
 /** De keuzes voor "Opleiding door": eerst de andere operatoren aan de lijn, dan de rest van de keuzelijst van de sheet. */
+/**
+ * Kwaliteit en leiding: altijd als knop zichtbaar bij "Opleiding gegeven door"
+ * en de keuzes bij "Afgetoetst door". Ze moeten in de keuzelijst
+ * "Opleiding door" van de HR-sheet staan (_Dash_Data!P), anders weigert die
+ * sheet de rij.
+ */
+export const VASTE_OPLEIDERS = ['NDV', 'LVH', 'MC', 'GV'];
+export const AFTOETSERS = VASTE_OPLEIDERS;
+
+/**
+ * Keuzes voor de opleider van operator `aan`: eerst de andere operatoren aan
+ * de lijn (die in de keuzelijst staan), dan de vaste opleiders als knop, de
+ * rest van de keuzelijst in de uitklaplijst. Niemand staat twee keer.
+ */
 export function opleiderKeuzes(snapshot, aan, operatoren) {
   const lijst = heeftOpleidingen(snapshot) && Array.isArray(snapshot.opleidingen.opleiders) ? snapshot.opleidingen.opleiders : [];
   const zelfde = (a, b) => a.toLowerCase() === b.toLowerCase();
   const lijn = (operatoren || []).filter((n) => !zelfde(n, aan) && lijst.some((x) => zelfde(x, n)));
-  return { lijn, rest: lijst.filter((n) => !zelfde(n, aan) && !lijn.some((x) => zelfde(x, n))) };
+  const vast = VASTE_OPLEIDERS.filter((n) => !zelfde(n, aan) && !lijn.some((x) => zelfde(x, n)));
+  const knop = [...lijn, ...vast];
+  return { lijn, vast, rest: lijst.filter((n) => !zelfde(n, aan) && !knop.some((x) => zelfde(x, n))) };
 }

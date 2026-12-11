@@ -52,6 +52,7 @@ let rapportBevestigVraag = null;        // sleutel waarvoor "Bevestigen" één k
 let rapportHeropenVraag = null;         // sleutel waarvoor de reden gevraagd wordt
 let rapportHeropenReden = '';
 let rapportNaam = '';                   // naam op dit toestel, voor de geschiedenis
+let oplControleur = '';                 // wie op dit toestel opleidingen aftoetst (laatste keuze)
 // Automatisch bewaren als concept: kort na de laatste wijziging, en meteen bij het verlaten van een veld.
 const RAPPORT_AUTO_MS = 2500;
 let rapportAutoTimer = null;
@@ -827,11 +828,6 @@ async function schermOpleidingen(c, vanBeneden) {
         toon({ behoudScroll: true });
       } }, t);
     })));
-  const $naam = h('div', { class: 'kaart' },
-    h('label', { class: 'opl-naam' }, h('span', {}, 'Afgetoetst door'),
-      h('input', { class: 'invoer', type: 'text', id: 'opl-controleur', 'data-invoer': 'opl-controleur', maxlength: '60', value: rapportNaam, placeholder: 'Je naam (één keer per toestel)',
-        oninput: (e) => { rapportNaam = e.target.value; db.zetInstelling('naam', rapportNaam).catch(() => {}); } })));
-
   const kaartOperator = (init) => {
     const eigen = vanHier.filter((o) => o.aan.toLowerCase() === init.toLowerCase());
     const kop2 = h('h3', {}, init);
@@ -871,7 +867,6 @@ async function schermOpleidingen(c, vanBeneden) {
   return [
     kop,
     h('p', { class: 'klein zacht' }, 'Alleen een opleiding die OK is (uitgelegd en onder de knie), wordt afgevinkt. Opleider en operator tekenen allebei af; bij het synchroniseren komt ze in "Registratie opleidingen".'),
-    $naam,
     $toestellen,
     h('div', { class: 'opl-raster', id: 'opleidingen' }, operatoren.map(kaartOperator))
   ];
@@ -914,6 +909,7 @@ function afvinken(c, aan, o, operatoren) {
   const keuzes = M.opleiderKeuzes(snapshot, aan, operatoren);
   let door = keuzes.lijn.length === 1 ? keuzes.lijn[0] : '';
   const omschrijving = (snapshot.opleidingen.omschrijving || {})[o.opleiding] || '';
+  const $controleur = h('div', { class: 'keuzes', id: 'opl-controleur' });
   const $door = h('div', { class: 'keuzes', id: 'opl-door' });
   const $andere = h('select', { class: 'invoer kies', id: 'opl-door-ander' });
   const $opm = h('textarea', { class: 'invoer', id: 'opl-opmerking', rows: 2, maxlength: '500', placeholder: 'Opmerking (niet verplicht)' });
@@ -922,12 +918,17 @@ function afvinken(c, aan, o, operatoren) {
   const $fout = h('p', { class: 'klein opl-fout', id: 'opl-fout' });
   const $ok = h('button', { class: 'knop hoofd', id: 'opl-registreren' }, 'Opleiding OK · registreren');
   function teken() {
-    $door.replaceChildren(...keuzes.lijn.map((n) => h('button', { class: `keuze${door === n ? ' gekozen' : ''}`, 'data-naam': n, 'aria-pressed': String(door === n), onclick: () => { door = n; $andere.value = ''; teken(); } }, n)));
-    $andere.replaceChildren(h('option', { value: '', selected: !door || keuzes.lijn.includes(door) }, keuzes.lijn.length ? 'Iemand anders…' : 'Kies de opleider…'),
+    const knoppen = [...keuzes.lijn, ...keuzes.vast];
+    if (!M.AFTOETSERS.includes(oplControleur)) oplControleur = '';
+    $controleur.replaceChildren(...M.AFTOETSERS.map((n) => h('button', { class: `keuze${oplControleur === n ? ' gekozen' : ''}`, 'data-naam': n, 'aria-pressed': String(oplControleur === n),
+      onclick: () => { oplControleur = n; db.zetInstelling('oplControleur', n).catch(() => {}); teken(); } }, n)));
+    const knop = (n, vast) => h('button', { class: `keuze${vast ? ' vast' : ''}${door === n ? ' gekozen' : ''}`, 'data-naam': n, 'aria-pressed': String(door === n), onclick: () => { door = n; $andere.value = ''; teken(); } }, n);
+    $door.replaceChildren(...keuzes.lijn.map((n) => knop(n, false)), ...keuzes.vast.map((n) => knop(n, true)));
+    $andere.replaceChildren(h('option', { value: '', selected: !door || knoppen.includes(door) }, 'Iemand anders…'),
       ...keuzes.rest.map((n) => h('option', { value: n, selected: door === n }, n)));
-    $andere.classList.toggle('gekozen', !!door && !keuzes.lijn.includes(door));
+    $andere.classList.toggle('gekozen', !!door && !knoppen.includes(door));
     tDoor.el.querySelector('.teken-titel').textContent = `Handtekening opleider${door ? ` (${door})` : ''}`;
-    const mist = [!door ? 'de opleider' : '', tDoor.leeg() ? 'de handtekening van de opleider' : '', tAan.leeg() ? 'de handtekening van de operator' : ''].filter(Boolean);
+    const mist = [!oplControleur ? 'wie aftoetst' : '', !door ? 'de opleider' : '', tDoor.leeg() ? 'de handtekening van de opleider' : '', tAan.leeg() ? 'de handtekening van de operator' : ''].filter(Boolean);
     $ok.disabled = mist.length > 0;
     $fout.textContent = mist.length ? `Nog nodig: ${mist.join(', ')}.` : '';
   }
@@ -942,7 +943,7 @@ function afvinken(c, aan, o, operatoren) {
       const rec = {
         id: M.nieuwId(), appId: c.appId, code: c.code, datum: M.vandaag(), lijn: M.lijnVan(c),
         oplLijn: o.lijn, opleiding: o.opleiding, aan, door, opmerking: $opm.value.trim(),
-        controleur: (rapportNaam || '').trim(), tekenDoor: await tDoor.blob(), tekenAan: await tAan.blob(),
+        controleur: oplControleur, tekenDoor: await tDoor.blob(), tekenAan: await tAan.blob(),
         status: 'klaar', fout: null, aangemaaktOm: Date.now(), verzondenOm: null, rij: null
       };
       await db.zet('opleidingen', rec);
@@ -960,6 +961,7 @@ function afvinken(c, aan, o, operatoren) {
     h('h2', {}, `${o.opleiding} · ${aan}`),
     h('p', { class: 'klein zacht' }, [o.lijn === 'NVT' ? 'Algemene opleiding' : o.lijn, o.niveau, o.tijdlijn].filter(Boolean).join(' · ')),
     omschrijving ? h('p', { class: 'opl-omschrijving' }, omschrijving) : null,
+    h('h3', {}, 'Afgetoetst door'), $controleur,
     h('h3', {}, 'Opleiding gegeven door'), $door, $andere,
     $opm,
     h('div', { class: 'teken-raster' }, tDoor.el, tAan.el),
@@ -2627,6 +2629,7 @@ async function start() {
   db.opVersieWissel(() => location.reload());
   ingesteld = !!((await db.instelling('url')) && (await db.instelling('sleutel')));
   rapportNaam = (await db.instelling('naam')) || '';
+  oplControleur = (await db.instelling('oplControleur')) || '';
   snapshot = (await db.haal('referentie', 'snapshot')) || null;
 
   // Bij elke start opnieuw vragen zolang het niet toegekend is: Chrome zegt

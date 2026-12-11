@@ -411,9 +411,6 @@ textarea.invoer { min-height: 96px; resize: vertical; }
 
 /* ---------- opleidingen aan de lijn ---------- */
 .kop-rij .klein-knop, .klein-knop { min-height: 44px; padding: 6px 14px; font-size: .9rem; }
-.opl-naam { display: flex; gap: 12px; align-items: center; }
-.opl-naam span { font-weight: 700; white-space: nowrap; }
-.opl-naam .invoer { flex: 1; }
 .opl-raster { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 12px; }
 .opl-raster .kaart { margin: 0; }
 .opl-lijst { list-style: none; margin: 0; padding: 0; }
@@ -431,3 +428,7 @@ textarea.invoer { min-height: 96px; resize: vertical; }
 .teken-blok.getekend { border-style: solid; border-color: var(--ok); }
 .teken-titel { flex: 1; font-weight: 700; }
 canvas.teken { display: block; width: 100%; aspect-ratio: 3 / 1; background: #fff; touch-action: none; border-radius: 8px; }
+
+/* Vaste opleiders (kwaliteit/leiding) na de operatoren aan de lijn: licht gescheiden. */
+#opl-door .keuze.vast:not(.gekozen) { border-style: dashed; }
+#opl-door .keuze:not(.vast) + .keuze.vast { margin-left: 16px; }
