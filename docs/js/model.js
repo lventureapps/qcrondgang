@@ -614,10 +614,17 @@ export function aftoetsers(snapshot) {
 export function opleiderKeuzes(snapshot, aan, operatoren) {
   const lijst = heeftOpleidingen(snapshot) && Array.isArray(snapshot.opleidingen.opleiders) ? snapshot.opleidingen.opleiders : [];
   const zelfde = (a, b) => a.toLowerCase() === b.toLowerCase();
-  const lijn = (operatoren || []).filter((n) => !zelfde(n, aan) && lijst.some((x) => zelfde(x, n)));
+  // aan: één operator of alle operatoren die opgeleid worden (meerdere tegelijk afvinken)
+  const leerling = (n) => (Array.isArray(aan) ? aan : [aan]).some((x) => x && zelfde(x, n));
+  const lijn = (operatoren || []).filter((n) => !leerling(n) && lijst.some((x) => zelfde(x, n)));
   // het script geeft alleen wie ook in de keuzelijst staat
   const vastLijst = heeftOpleidingen(snapshot) && Array.isArray(snapshot.opleidingen.vast) ? snapshot.opleidingen.vast : [];
-  const vast = vastLijst.filter((n) => lijst.some((x) => zelfde(x, n)) && !zelfde(n, aan) && !lijn.some((x) => zelfde(x, n)));
+  const vast = vastLijst.filter((n) => lijst.some((x) => zelfde(x, n)) && !leerling(n) && !lijn.some((x) => zelfde(x, n)));
   const knop = [...lijn, ...vast];
-  return { lijn, vast, rest: lijst.filter((n) => !zelfde(n, aan) && !knop.some((x) => zelfde(x, n))) };
+  return { lijn, vast, rest: lijst.filter((n) => !leerling(n) && !knop.some((x) => zelfde(x, n))) };
+}
+
+/** Wie in de matrix staat en actief is (initialen), gesorteerd: de keuze bij opleidingen los van een controle. */
+export function matrixOperatoren(snapshot) {
+  return heeftOpleidingen(snapshot) && Array.isArray(snapshot.opleidingen.bekend) ? [...snapshot.opleidingen.bekend].sort((a, b) => a.localeCompare(b)) : [];
 }

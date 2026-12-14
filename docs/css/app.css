@@ -453,3 +453,13 @@ canvas.teken { display: block; width: 100%; aspect-ratio: 3 / 1; background: #ff
 .opl-voet .opl-fout { margin: 0; flex: 1 1 240px; }
 .opl-voet .knoppen { margin: 0; }
 @media (max-width: 700px) { .opl-veld { grid-template-columns: 1fr; gap: 4px; } }
+
+/* Opleidingen kiezen en samen afvinken (app 1.16.0) */
+.opl-rij.gekozen { padding: 8px; background: #eaf2ff; border-radius: 8px; outline: 2px solid var(--actie); outline-offset: -2px; }
+.opl-balk { position: sticky; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
+  margin-top: 12px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: var(--vlak); border-top: 1px solid var(--lijn); }
+.opl-balk.actief { background: #eaf2ff; border-top: 2px solid var(--actie); }
+.opl-balk #opl-aantal { font-weight: 700; }
+.opl-balk-knoppen { display: flex; gap: 10px; flex-wrap: wrap; }
+.opl-overzicht { margin: 0; padding-left: 18px; }
+.opl-overzicht li { margin: 2px 0; }
