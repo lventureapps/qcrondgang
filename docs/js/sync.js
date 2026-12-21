@@ -2,7 +2,7 @@
 // worker (Background Sync). Gebruikt daarom geen DOM.
 import * as db from './db.js';
 import { roep } from './api.js';
-import { bouwVerzoek, bouwDagVerzoek, FOTOSOORTEN, dagFotos } from './model.js';
+import { bouwVerzoek, bouwDagVerzoek, FOTOSOORTEN, dagFotos, pakOpleidingenUit } from './model.js';
 
 const WACHT_S = [5, 15, 60, 120]; // oplopende wachttijd, daarna elke 2 minuten
 
@@ -303,6 +303,37 @@ async function verstuurDag(item) {
   return verzonden ? 'verzonden' : 'blijft';
 }
 
+/*
+ * Opleidingen (script 2.13.0): apart van de snapshot opgehaald en bewaard in
+ * referentie/opleidingen, zodat ze zonder verbinding beschikbaar blijven. De
+ * wachtrij haalt ze opnieuw na een verzonden registratie, en anders hoogstens
+ * om het kwartier. Een ouder script kent de actie niet: dan blijven de
+ * opleidingen uit de snapshot in gebruik.
+ */
+const OPL_VERS_MS = 15 * 60 * 1000;
+let oplBezig = null;
+export async function haalOpleidingen({ dwing = false } = {}) {
+  if (oplBezig) return oplBezig;
+  oplBezig = (async () => {
+    const oud = await db.haal('referentie', 'opleidingen');
+    if (!dwing && oud && oud.opgehaaldOm && Date.now() - oud.opgehaaldOm < OPL_VERS_MS) return 'vers';
+    if (!dwing && oud && oud.nietVoor > Date.now()) return 'wacht';
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'offline';
+    try {
+      const a = await roep('opleidingen', {}, { timeout: 90000 });
+      await db.zet('referentie', { opleidingen: pakOpleidingenUit(a.opleidingen), opgehaaldOm: Date.now(), fout: null, scriptKan: true, nietVoor: 0 }, 'opleidingen');
+      meld('opleidingen');
+      return 'ok';
+    } catch (e) {
+      const kan = !(e && e.code === 'ACTIE');
+      await db.zet('referentie', { ...(oud || {}), fout: (e && e.message) || String(e), scriptKan: kan, nietVoor: Date.now() + (kan ? 60000 : 6 * 3600000) }, 'opleidingen');
+      meld('opleidingen');
+      return 'fout';
+    }
+  })().finally(() => { oplBezig = null; });
+  return oplBezig;
+}
+
 let bezig = false;
 export const isBezig = () => bezig;
 
@@ -324,13 +355,30 @@ export async function verwerk({ handmatig = false } = {}) {
   };
   if (navigator.locks) {
     // Web Locks: de pagina en de service worker verzenden nooit tegelijk.
-    return navigator.locks.request(SLOT, { ifAvailable: true }, (slot) => (slot ? run() : toestand()));
+    const uit = await navigator.locks.request(SLOT, { ifAvailable: true }, (slot) => (slot ? run() : toestand()));
+    await opleidingenNaWachtrij();
+    return uit;
   }
   if (bezig) return toestand();
-  return run();
+  const uit = await run();
+  await opleidingenNaWachtrij();
+  return uit;
 }
 
+let oplVerzonden = false;
 async function verwerkNu(handmatig) {
+  await verwerkWachtrij(handmatig, () => { oplVerzonden = true; });
+}
+
+/** Na de wachtrij (buiten het slot, zodat verzenden nooit hierop wacht). */
+async function opleidingenNaWachtrij() {
+  const dwing = oplVerzonden;
+  oplVerzonden = false;
+  // Na een verzonden opleiding meteen de nieuwe stand; anders als ze verouderd is.
+  try { await haalOpleidingen({ dwing }); } catch (e) { /* volgende keer */ }
+}
+
+async function verwerkWachtrij(handmatig, opleidingVerzonden) {
   await herstelWachtrij();
   const items = (await db.alle('wachtrij')).sort((a, b) => a.sinds - b.sinds);
   for (const item of items) {
@@ -341,6 +389,7 @@ async function verwerkNu(handmatig) {
         const uit = item.soort === 'foto' ? await verstuurFoto(item) : item.soort === 'dag' ? await verstuurDag(item)
           : item.soort === 'opleiding' ? await verstuurOpleiding(item) : await verstuurOperator(item);
         if (uit === 'weg' || uit === 'verzonden') await db.wis('wachtrij', item.id);
+        if (item.soort === 'opleiding' && uit === 'verzonden') opleidingVerzonden();
         // De foto's van deze dagcontrole hoeven nu niet langer te wachten.
         if (item.soort === 'dag' && uit === 'verzonden') await laatFotosLos(items, item.dagId);
         if (uit === 'wacht') {

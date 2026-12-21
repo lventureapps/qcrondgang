@@ -628,3 +628,19 @@ export function opleiderKeuzes(snapshot, aan, operatoren) {
 export function matrixOperatoren(snapshot) {
   return heeftOpleidingen(snapshot) && Array.isArray(snapshot.opleidingen.bekend) ? [...snapshot.opleidingen.bekend].sort((a, b) => a.localeCompare(b)) : [];
 }
+
+/**
+ * Opleidingen zoals de app ze gebruikt ({ open: [...], bekend, ... }) uit het
+ * compacte antwoord van de actie 'opleidingen' (v: 1). Een antwoord in de
+ * oude vorm (uit de snapshot) blijft zoals het is. Anders null.
+ */
+export function pakOpleidingenUit(c) {
+  if (!c || typeof c !== 'object') return null;
+  if (Array.isArray(c.open)) return c;
+  if (c.v !== 1 || !Array.isArray(c.opl) || !Array.isArray(c.rijen)) return null;
+  const open = c.rijen.map(([init, i, lijn, overdue]) => {
+    const o = c.opl[i] || ['', '', ''];
+    return { init, opleiding: o[0], lijn, niveau: o[1], tijdlijn: o[2], overdue: overdue == null ? null : overdue };
+  });
+  return { open, bekend: c.bekend || [], opleiders: c.opleiders || [], omschrijving: c.omschrijving || {}, vast: c.vast || [], aftoetsers: c.aftoetsers || [], om: c.om || '' };
+}

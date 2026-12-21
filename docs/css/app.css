@@ -463,3 +463,6 @@ canvas.teken { display: block; width: 100%; aspect-ratio: 3 / 1; background: #ff
 .opl-balk-knoppen { display: flex; gap: 10px; flex-wrap: wrap; }
 .opl-overzicht { margin: 0; padding-left: 18px; }
 .opl-overzicht li { margin: 2px 0; }
+
+/* Stand van de opleidingen op de tablet (app 1.17.0) */
+.opl-stand { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin: 4px 0 8px; }

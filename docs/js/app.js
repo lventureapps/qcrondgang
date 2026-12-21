@@ -810,9 +810,9 @@ async function schermOpleidingen(c, vanBeneden) {
     h('button', { class: 'knop', id: 'opl-terug', onclick: terug }, vanBeneden ? 'Terug naar Beneden' : 'Terug naar de controle'));
   if (!M.heeftOpleidingen(snapshot)) return [kop, oplGeenGegevens()];
   if (!bron.lijn || !bron.operatoren.length) {
-    return [kop, h('div', { class: 'melding wacht', id: 'opl-eerst' }, 'Kies eerst de lijn en de operatoren bij Beneden.')];
+    return [kop, oplStandRegel(), h('div', { class: 'melding wacht', id: 'opl-eerst' }, 'Kies eerst de lijn en de operatoren bij Beneden.')];
   }
-  return [kop, ...await oplInhoud(bron)];
+  return [kop, oplStandRegel(), ...await oplInhoud(bron)];
 }
 
 /** Opleidingen los van een productiecontrole: de controleur kiest zelf lijn en operatoren. */
@@ -845,14 +845,45 @@ async function schermOpleidingenLos() {
       return h('button', { class: `keuze${aan ? ' gekozen' : ''}`, 'data-naam': n, 'aria-pressed': String(aan),
         onclick: async () => { await werkLosBij((x) => { x.operatoren = x.operatoren.includes(n) ? x.operatoren.filter((y) => y !== n) : [...x.operatoren, n]; }); toon({ behoudScroll: true }); } }, n);
     })));
-  return [kop, $lijn, $ops,
+  return [kop, oplStandRegel(), $lijn, $ops,
     s.operatoren.length ? await oplInhoud(bron) : h('div', { class: 'melding wacht', id: 'opl-eerst' }, 'Kies de operatoren die opgeleid worden.')];
 }
 
 function oplGeenGegevens() {
-  return h('div', { class: 'melding wacht', id: 'opl-geen' },
-    'Er zijn geen opleidingen opgehaald. Daarvoor is script 2.12.0 nodig, met de instelling OPLEIDINGEN_ID. Tik daarna op Verversen.',
-    snapshot && (snapshot.waarschuwingen || []).filter((w) => /^Opleidingen/.test(w)).map((w) => h('p', { class: 'klein' }, w)));
+  return [h('div', { class: 'melding wacht', id: 'opl-geen' },
+    'Er staan geen opleidingen op deze tablet. Daarvoor is script 2.12.0 of later nodig, met de instelling OPLEIDINGEN_ID. Tik op "Opleidingen vernieuwen" zodra er verbinding is.',
+    snapshot && (snapshot.waarschuwingen || []).filter((w) => /^Opleidingen/.test(w)).map((w) => h('p', { class: 'klein' }, w)),
+    oplStand && oplStand.fout ? h('p', { class: 'klein' }, `Laatste poging: ${oplStand.fout}`) : null),
+  oplStandRegel()];
+}
+
+/* Opleidingen apart bewaard (referentie/opleidingen, script 2.13.0): ook zonder verbinding beschikbaar. */
+let oplStand = null;
+let oplVernieuwBezig = false;
+async function pasOpleidingenToe() {
+  oplStand = (await db.haal('referentie', 'opleidingen')) || null;
+  // Een ouder script kent de aparte actie niet: dan blijven die uit de snapshot.
+  if (snapshot && oplStand && oplStand.scriptKan !== false && oplStand.opgehaaldOm) snapshot.opleidingen = oplStand.opleidingen || null;
+}
+
+/** "Bijgewerkt om …" en de knop om de opleidingen nu opnieuw op te halen. */
+function oplStandRegel() {
+  const om = oplStand && oplStand.scriptKan !== false && oplStand.opgehaaldOm ? oplStand.opgehaaldOm
+    : (snapshot && snapshot.opleidingen ? snapshot.opgehaaldOm : null);
+  const wanneer = om ? (M.vandaag(new Date(om)) === M.vandaag() ? `vandaag om ${uur(om)}` : dagEnUur(om)) : null;
+  return h('div', { class: 'opl-stand', id: 'opl-stand' },
+    h('span', { class: 'klein zacht' }, wanneer ? `Opleidingen bijgewerkt ${wanneer}; ze staan op de tablet en werken ook zonder verbinding.` : 'Nog geen opleidingen op de tablet.',
+      oplStand && oplStand.fout && oplStand.scriptKan !== false && oplStand.opgehaaldOm ? ` Laatste poging mislukte (${oplStand.fout}).` : ''),
+    h('button', { class: 'knop klein-knop', id: 'opl-vernieuw', disabled: oplVernieuwBezig, onclick: async () => {
+      if (navigator.onLine === false) { zetMelding('fout', 'Geen verbinding: de opleidingen op de tablet blijven in gebruik.'); toon({ behoudScroll: true }); return; }
+      oplVernieuwBezig = true;
+      toon({ behoudScroll: true });
+      const uit = await sync.haalOpleidingen({ dwing: true }).catch(() => 'fout');
+      oplVernieuwBezig = false;
+      await pasOpleidingenToe();
+      zetMelding(uit === 'ok' ? 'ok' : 'fout', uit === 'ok' ? `Opleidingen bijgewerkt om ${uur(Date.now())}.` : `Opleidingen vernieuwen mislukt${oplStand && oplStand.fout ? ` (${oplStand.fout})` : ''}; de vorige blijven in gebruik.`);
+      toon({ behoudScroll: true });
+    } }, oplVernieuwBezig ? 'Bezig…' : 'Opleidingen vernieuwen'));
 }
 
 /** Gekozen opleidingen om samen af te vinken: sleutel → { aan, o }. Hoort bij één bron (controle of losse sessie). */
@@ -2574,7 +2605,8 @@ async function ververs({ stil = false } = {}) {
   await werkBalkBij();
   const gevraagdOm = Date.now();
   try {
-    const s = await roep('snapshot', {}, { timeout: SNAPSHOT_WACHT_MS });
+    // De opleidingen komen apart (script 2.13.0): de snapshot blijft zo lichter.
+    const s = await roep('snapshot', { opleidingen: false }, { timeout: SNAPSHOT_WACHT_MS });
     if (!Array.isArray(s.orders) || !Array.isArray(s.pallets) || !s.velden || !Object.keys(s.velden).length) {
       throw new Error((s.waarschuwingen && s.waarschuwingen.join(' ')) || 'Onvolledige gegevens ontvangen.');
     }
@@ -2586,7 +2618,8 @@ async function ververs({ stil = false } = {}) {
       // Voor "Vorige controle": de laatste rijen per lijn, en wanneer ernaar gevraagd is.
       vorige: s.vorige && typeof s.vorige === 'object' ? s.vorige : null, scriptVersie: s.scriptVersie || '', gevraagdOm,
       // Opleidingen aan de lijn (script 2.12.0): alleen initialen en open opleidingen.
-      opleidingen: s.opleidingen && Array.isArray(s.opleidingen.open) ? s.opleidingen : null };
+      // Een ouder script stuurt ze toch mee; anders blijven de bewaarde opleidingen.
+      opleidingen: s.opleidingen && Array.isArray(s.opleidingen.open) ? s.opleidingen : (snapshot && snapshot.opleidingen) || null };
     // Is er sinds het vragen van deze gegevens een wijziging aan de operatoren
     // verzonden, dan is die lijst nieuwer dan wat de sheet hier teruggaf.
     const oud = await db.haal('referentie', 'snapshot');
@@ -2596,8 +2629,11 @@ async function ververs({ stil = false } = {}) {
     }
     await db.zet('referentie', vers, 'snapshot');
     snapshot = vers;
+    await pasOpleidingenToe();
     await pasOpenControlesAan();
     gelukt = true;
+    // Verversen haalt ook de opleidingen opnieuw; lukt dat niet, dan blijven de bewaarde.
+    try { await sync.haalOpleidingen({ dwing: true }); await pasOpleidingenToe(); } catch (e) { /* de wachtrij probeert later opnieuw */ }
     if (!stil) zetMelding('ok', `Gegevens ververst om ${uur(vers.opgehaaldOm)}.`);
   } catch (e) {
     zetMelding('fout', snapshot
@@ -2737,6 +2773,7 @@ async function start() {
   rapportNaam = (await db.instelling('naam')) || '';
   oplControleur = (await db.instelling('oplControleur')) || '';
   snapshot = (await db.haal('referentie', 'snapshot')) || null;
+  await pasOpleidingenToe();
 
   // Bij elke start opnieuw vragen zolang het niet toegekend is: Chrome zegt
   // meestal pas ja nadat de app op het startscherm geïnstalleerd is.
@@ -2780,6 +2817,15 @@ async function start() {
   if ('BroadcastChannel' in window) {
     new BroadcastChannel('qc-rondgang').onmessage = (e) => {
       if (e.data && e.data.type === 'operatoren') { operatorenGewijzigd(); return; }
+      if (e.data && e.data.type === 'opleidingen') {
+        // Nieuwe stand van de opleidingen (op de achtergrond opgehaald).
+        pasOpleidingenToe().then(() => {
+          const r = route();
+          const typt = document.activeElement && $scherm.contains(document.activeElement) && document.activeElement.tagName === 'INPUT';
+          if (ingesteld && !typt && (r.length === 0 || r[0] === 'opleidingen' || (r[0] === 'c' && r[2] === 'opleidingen'))) toon({ behoudScroll: true, achtergrond: true });
+        });
+        return;
+      }
       const r = route();
       // Lijsten en overzichten tonen de status van de delen: opnieuw tekenen.
       // Invulschermen niet, anders verliest een tekstveld de cursor.
